@@ -5,9 +5,10 @@ Allows customizing scoring weights, scan intervals, alerts, manual GPS, and cust
 
 import customtkinter as ctk
 from tkinter import messagebox
-from typing import Dict, Any
+from typing import Dict, Any, List
 
 from core.scorer import ScoringWeights, DEFAULT_SPACEX_OUIS
+from ui import ALL_ADAPTERS_LABEL, build_adapter_menu_mapping
 
 
 class SettingsTab(ctk.CTkFrame):
@@ -22,6 +23,55 @@ class SettingsTab(ctk.CTkFrame):
     def _build_ui(self):
         self.scroll_frame = ctk.CTkScrollableFrame(self, fg_color="transparent")
         self.scroll_frame.pack(fill="both", expand=True, padx=10, pady=5)
+
+        # 0. Wi-Fi Network Adapter Selection Card
+        sec_nic = ctk.CTkFrame(self.scroll_frame, fg_color="#1E293B", corner_radius=10)
+        sec_nic.pack(fill="x", pady=6, padx=4)
+
+        row_nic_hdr = ctk.CTkFrame(sec_nic, fg_color="transparent")
+        row_nic_hdr.pack(fill="x", padx=15, pady=(10, 5))
+        ctk.CTkLabel(
+            row_nic_hdr,
+            text="📶 Wi-Fi Network Adapter Selection",
+            font=ctk.CTkFont(size=14, weight="bold"),
+            text_color="#38BDF8"
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            row_nic_hdr,
+            text="🔄 Refresh Adapters",
+            width=130,
+            height=26,
+            fg_color="#334155",
+            hover_color="#475569",
+            command=self._refresh_adapters
+        ).pack(side="right")
+
+        row_nic_sel = ctk.CTkFrame(sec_nic, fg_color="transparent")
+        row_nic_sel.pack(fill="x", padx=15, pady=6)
+        ctk.CTkLabel(
+            row_nic_sel,
+            text="Scanning Interface:",
+            font=ctk.CTkFont(size=12)
+        ).pack(side="left")
+
+        self._iface_label_to_name: Dict[str, str] = {ALL_ADAPTERS_LABEL: "ALL"}
+        self.opt_adapter = ctk.CTkOptionMenu(
+            row_nic_sel,
+            values=[ALL_ADAPTERS_LABEL],
+            command=self._on_adapter_selected,
+            width=380,
+            fg_color="#0F172A",
+            button_color="#0284C7",
+            button_hover_color="#0369A1",
+            dropdown_fg_color="#1E293B"
+        )
+        self.opt_adapter.pack(side="right")
+
+        self.adapter_list_frame = ctk.CTkFrame(sec_nic, fg_color="transparent")
+        self.adapter_list_frame.pack(fill="x", padx=15, pady=(4, 12))
+
+        self.update_adapter_options(self.scanner.interfaces, self.scanner.selected_interface)
 
         # 1. General Scanner Settings Card
         sec1 = ctk.CTkFrame(self.scroll_frame, fg_color="#1E293B", corner_radius=10)
@@ -263,3 +313,81 @@ class SettingsTab(ctk.CTkFrame):
     def _remove_oui(self, oui: str):
         self.scanner.scorer.remove_custom_oui(oui)
         self._refresh_oui_chips()
+
+    def _refresh_adapters(self):
+        self.scanner.refresh_interfaces(notify=True)
+
+    def _on_adapter_selected(self, choice: str):
+        iface_name = self._iface_label_to_name.get(choice, "ALL")
+        self.scanner.set_selected_interface(iface_name)
+
+    def update_adapter_options(self, interfaces: List[Dict[str, Any]], selected_name: str):
+        labels, label_to_name, name_to_label = build_adapter_menu_mapping(interfaces)
+        self._iface_label_to_name = label_to_name
+        self.opt_adapter.configure(values=labels)
+
+        target_label = name_to_label.get(selected_name, ALL_ADAPTERS_LABEL)
+        self.opt_adapter.set(target_label)
+
+        for w in self.adapter_list_frame.winfo_children():
+            w.destroy()
+
+        if not interfaces:
+            ctk.CTkLabel(
+                self.adapter_list_frame,
+                text="No wireless network interfaces found on this computer.",
+                font=ctk.CTkFont(size=12),
+                text_color="#EF4444"
+            ).pack(anchor="w", pady=4)
+            return
+
+        for iface in interfaces:
+            name = iface.get("name", "Unknown")
+            desc = iface.get("description", "")
+            mac = iface.get("mac", "")
+            state = iface.get("state", "unknown")
+            is_active = (selected_name == "ALL" or selected_name == name)
+
+            row = ctk.CTkFrame(
+                self.adapter_list_frame,
+                fg_color="#0F172A",
+                border_width=1,
+                border_color="#06B6D4" if is_active else "#334155",
+                corner_radius=6
+            )
+            row.pack(fill="x", pady=3)
+
+            badge_color = "#065F46" if is_active else "#334155"
+            badge_text_color = "#34D399" if is_active else "#94A3B8"
+            badge_label = "ACTIVE" if is_active else "IDLE"
+
+            ctk.CTkLabel(
+                row,
+                text=badge_label,
+                fg_color=badge_color,
+                text_color=badge_text_color,
+                corner_radius=4,
+                font=ctk.CTkFont(size=10, weight="bold"),
+                width=58
+            ).pack(side="left", padx=(8, 8), pady=6)
+
+            state_tag = f"Connected" if iface.get("is_connected") else state
+            ctk.CTkLabel(
+                row,
+                text=f"{name}  ({desc})  •  MAC: {mac}  •  {state_tag}",
+                font=ctk.CTkFont(size=11),
+                text_color="#E2E8F0" if is_active else "#94A3B8",
+                anchor="w"
+            ).pack(side="left", fill="x", expand=True, padx=4)
+
+            if selected_name != name:
+                ctk.CTkButton(
+                    row,
+                    text="Select",
+                    width=64,
+                    height=22,
+                    fg_color="#0284C7",
+                    hover_color="#0369A1",
+                    font=ctk.CTkFont(size=10, weight="bold"),
+                    command=lambda n=name: self.scanner.set_selected_interface(n)
+                ).pack(side="right", padx=8, pady=4)

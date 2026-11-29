@@ -6,6 +6,8 @@ Real-time list of detected Wi-Fi networks with Starlink scoring badges and detai
 import customtkinter as ctk
 from typing import List, Dict, Any, Callable
 
+from ui import ALL_ADAPTERS_LABEL, build_adapter_menu_mapping
+
 
 class ScoreBreakdownDialog(ctk.CTkToplevel):
     def __init__(self, parent, net: Dict[str, Any]):
@@ -135,9 +137,57 @@ class ScanTab(ctk.CTkFrame):
         self.entry_search.pack(side="right", padx=(6, 0))
         self.entry_search.bind("<KeyRelease>", self._on_search_changed)
 
+        # 2b. Wi-Fi Adapter Selector Bar
+        adapter_bar = ctk.CTkFrame(self, fg_color="#162032", corner_radius=8)
+        adapter_bar.pack(fill="x", padx=10, pady=(2, 5))
+
+        ctk.CTkLabel(
+            adapter_bar,
+            text="📶 Wi-Fi Adapter:",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color="#94A3B8"
+        ).pack(side="left", padx=(12, 8), pady=6)
+
+        self._iface_label_to_name: Dict[str, str] = {ALL_ADAPTERS_LABEL: "ALL"}
+        self.opt_adapter = ctk.CTkOptionMenu(
+            adapter_bar,
+            values=[ALL_ADAPTERS_LABEL],
+            command=self._on_adapter_selected,
+            width=340,
+            height=28,
+            fg_color="#0F172A",
+            button_color="#0284C7",
+            button_hover_color="#0369A1",
+            dropdown_fg_color="#1E293B"
+        )
+        self.opt_adapter.pack(side="left", padx=(0, 6), pady=6)
+
+        self.btn_refresh_adapters = ctk.CTkButton(
+            adapter_bar,
+            text="🔄 Refresh",
+            width=82,
+            height=28,
+            fg_color="#334155",
+            hover_color="#475569",
+            font=ctk.CTkFont(size=11),
+            command=self._refresh_adapters
+        )
+        self.btn_refresh_adapters.pack(side="left", padx=4, pady=6)
+
+        self.lbl_adapter_info = ctk.CTkLabel(
+            adapter_bar,
+            text="",
+            font=ctk.CTkFont(size=11),
+            text_color="#64748B",
+            anchor="e"
+        )
+        self.lbl_adapter_info.pack(side="right", padx=12, pady=6, fill="x", expand=True)
+
         # 3. Networks List (Scrollable)
         self.scroll_frame = ctk.CTkScrollableFrame(self, fg_color="transparent")
         self.scroll_frame.pack(fill="both", expand=True, padx=5, pady=5)
+
+        self.update_adapter_options(self.scanner.interfaces, self.scanner.selected_interface)
 
     def _create_stat_chip(self, parent, label: str, val: str, col: int, color: str = "#F8FAFC"):
         card = ctk.CTkFrame(parent, fg_color="#0F172A", corner_radius=8)
@@ -160,6 +210,48 @@ class ScanTab(ctk.CTkFrame):
     def _scan_once(self):
         import threading
         threading.Thread(target=self.scanner.scan_once, daemon=True).start()
+
+    def _refresh_adapters(self):
+        self.scanner.refresh_interfaces(notify=True)
+
+    def _on_adapter_selected(self, choice: str):
+        iface_name = self._iface_label_to_name.get(choice, "ALL")
+        self.scanner.set_selected_interface(iface_name)
+        if not self.scanner.is_scanning:
+            self._scan_once()
+
+    def update_adapter_options(self, interfaces: List[Dict[str, Any]], selected_name: str):
+        labels, label_to_name, name_to_label = build_adapter_menu_mapping(interfaces)
+        self._iface_label_to_name = label_to_name
+        self.opt_adapter.configure(values=labels)
+
+        target_label = name_to_label.get(selected_name, ALL_ADAPTERS_LABEL)
+        self.opt_adapter.set(target_label)
+
+        count = len(interfaces)
+        if count == 0:
+            self.lbl_adapter_info.configure(text="No Wi-Fi adapter detected", text_color="#EF4444")
+        elif selected_name == "ALL":
+            if count > 1:
+                self.lbl_adapter_info.configure(
+                    text=f"{count} adapters active (best signal kept per BSSID)",
+                    text_color="#38BDF8"
+                )
+            else:
+                self.lbl_adapter_info.configure(
+                    text=f"1 adapter available: {interfaces[0]['name']}",
+                    text_color="#94A3B8"
+                )
+        else:
+            matched = next((i for i in interfaces if i["name"] == selected_name), None)
+            if matched:
+                mac = matched.get("mac", "")
+                state = matched.get("state", "unknown")
+                color = "#10B981" if matched.get("is_connected") else "#38BDF8"
+                self.lbl_adapter_info.configure(
+                    text=f"Selected: {selected_name}  •  MAC: {mac}  •  State: {state}",
+                    text_color=color
+                )
 
     def _on_filter_changed(self):
         self.show_starlink_only = self.sw_starlink_only.get()
@@ -271,8 +363,16 @@ class ScanTab(ctk.CTkFrame):
         band = net.get("band", "")
         radio = net.get("radio_type", "")
         dist_m = net.get("distance_meters", 0)
+        iface_name = net.get("interface", "")
+        interfaces_seen = net.get("interfaces_seen", [])
+        if len(interfaces_seen) > 1 and iface_name:
+            iface_str = f"   •   Adapter: {iface_name} (+{len(interfaces_seen) - 1})"
+        elif iface_name:
+            iface_str = f"   •   Adapter: {iface_name}"
+        else:
+            iface_str = ""
 
-        info_text = f"BSSID: {bssid}   •   Channel: {channel} ({band})   •   Standard: {radio}   •   Est. Distance: ~{dist_m}m"
+        info_text = f"BSSID: {bssid}   •   Channel: {channel} ({band})   •   Standard: {radio}   •   Est. Distance: ~{dist_m}m{iface_str}"
         ctk.CTkLabel(
             mid_row,
             text=info_text,

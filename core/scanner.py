@@ -42,6 +42,15 @@ class WLAN_INTERFACE_INFO_LIST(ctypes.Structure):
     ]
 
 
+def _guid_to_str(guid: GUID) -> str:
+    p1 = f"{guid.Data1:08x}"
+    p2 = f"{guid.Data2:04x}"
+    p3 = f"{guid.Data3:04x}"
+    p4 = "".join(f"{b:02x}" for b in guid.Data4[:2])
+    p5 = "".join(f"{b:02x}" for b in guid.Data4[2:])
+    return f"{p1}-{p2}-{p3}-{p4}-{p5}"
+
+
 class WifiScanner:
     def __init__(self, scorer: Optional[StarlinkScorer] = None):
         self.scorer = scorer or StarlinkScorer()
@@ -55,42 +64,19 @@ class WifiScanner:
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
 
-        # Callbacks: on_results(networks), on_starlink_detected(network)
+        # Adapter / interface selection
+        self.interfaces: List[Dict[str, Any]] = []
+        self.selected_interface: str = self.db.get_setting("selected_wifi_interface", "ALL") or "ALL"
+
+        # Callbacks: on_results(networks), on_starlink_detected(network), on_interfaces_updated(interfaces, selected)
         self.on_results: Optional[Callable[[List[Dict[str, Any]]], None]] = None
         self.on_starlink_detected: Optional[Callable[[Dict[str, Any]], None]] = None
+        self.on_interfaces_updated: Optional[Callable[[List[Dict[str, Any]], str], None]] = None
 
-    def trigger_active_scan(self) -> bool:
-        """Invokes WlanScan on all available WLAN interfaces via wlanapi.dll."""
-        client_handle = wintypes.HANDLE()
-        negotiated_version = wintypes.DWORD()
-        ret = wlanapi.WlanOpenHandle(2, None, ctypes.byref(negotiated_version), ctypes.byref(client_handle))
-        if ret != 0:
-            return False
+        self.refresh_interfaces(notify=False)
 
-        try:
-            p_interface_list = ctypes.POINTER(WLAN_INTERFACE_INFO_LIST)()
-            ret = wlanapi.WlanEnumInterfaces(client_handle, None, ctypes.byref(p_interface_list))
-            if ret != 0:
-                return False
-
-            num_items = p_interface_list.contents.dwNumberOfItems
-            for i in range(num_items):
-                guid = p_interface_list.contents.InterfaceInfo[i].InterfaceGuid
-                wlanapi.WlanScan(client_handle, ctypes.byref(guid), None, None, None)
-            return True
-        except Exception:
-            return False
-        finally:
-            wlanapi.WlanCloseHandle(client_handle, None)
-
-    def scan_once(self) -> List[Dict[str, Any]]:
-        """Performs a single scan, parses netsh output, and evaluates networks."""
-        # 1. Trigger fresh scan
-        self.trigger_active_scan()
-        # Short settle delay for Windows driver
-        time.sleep(0.4)
-
-        # 2. Query BSSID list silently without popping up console window
+    def _run_netsh_silent(self, args: List[str], timeout: int = 5) -> str:
+        """Executes a netsh command silently without flashing a console window."""
         try:
             startupinfo = None
             creationflags = 0
@@ -102,16 +88,176 @@ class WifiScanner:
                 startupinfo.wShowWindow = subprocess.SW_HIDE
 
             r = subprocess.run(
-                ["netsh", "wlan", "show", "networks", "mode=bssid"],
+                ["netsh", *args],
                 capture_output=True,
                 text=True,
-                timeout=5,
+                errors="replace",
+                timeout=timeout,
                 startupinfo=startupinfo,
                 creationflags=creationflags
             )
-            raw_output = r.stdout
+            return r.stdout or ""
         except Exception:
-            raw_output = ""
+            return ""
+
+    def get_interfaces(self) -> List[Dict[str, Any]]:
+        """Queries Windows for all available Wi-Fi network adapters."""
+        raw_output = self._run_netsh_silent(["wlan", "show", "interfaces"])
+        interfaces: List[Dict[str, Any]] = []
+        current: Dict[str, Any] = {}
+
+        for line in raw_output.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+
+            m_name = re.match(r"^Name\s*:\s*(.*)$", line)
+            if m_name:
+                if current and current.get("name"):
+                    interfaces.append(current)
+                current = {
+                    "name": m_name.group(1).strip(),
+                    "description": "",
+                    "guid": "",
+                    "mac": "",
+                    "state": "unknown",
+                    "is_connected": False
+                }
+                continue
+
+            if not current:
+                continue
+
+            m_desc = re.match(r"^Description\s*:\s*(.*)$", line)
+            if m_desc:
+                current["description"] = m_desc.group(1).strip()
+                continue
+
+            m_guid = re.match(r"^GUID\s*:\s*(.*)$", line)
+            if m_guid:
+                current["guid"] = m_guid.group(1).strip().lower()
+                continue
+
+            m_mac = re.match(r"^Physical address\s*:\s*(.*)$", line)
+            if m_mac:
+                current["mac"] = m_mac.group(1).strip().upper()
+                continue
+
+            m_state = re.match(r"^State\s*:\s*(.*)$", line)
+            if m_state:
+                state_val = m_state.group(1).strip()
+                current["state"] = state_val
+                current["is_connected"] = (state_val.lower() == "connected")
+                continue
+
+        if current and current.get("name"):
+            interfaces.append(current)
+
+        return interfaces
+
+    def refresh_interfaces(self, notify: bool = True) -> List[Dict[str, Any]]:
+        """Refreshes cached Wi-Fi interface list and ensures selected_interface is valid."""
+        self.interfaces = self.get_interfaces()
+        available_names = [iface["name"] for iface in self.interfaces]
+
+        if self.selected_interface != "ALL" and self.selected_interface not in available_names:
+            self.selected_interface = "ALL"
+
+        if notify and self.on_interfaces_updated:
+            self.on_interfaces_updated(self.interfaces, self.selected_interface)
+
+        return self.interfaces
+
+    def set_selected_interface(self, interface_name: str, persist: bool = True):
+        """Sets active Wi-Fi interface ('ALL' or exact interface name) and persists preference."""
+        self.selected_interface = interface_name.strip() if interface_name else "ALL"
+        if persist:
+            self.db.set_setting("selected_wifi_interface", self.selected_interface)
+        if self.on_interfaces_updated:
+            self.on_interfaces_updated(self.interfaces, self.selected_interface)
+
+    def trigger_active_scan(self, target_interface: Optional[str] = None) -> bool:
+        """Invokes WlanScan on the selected WLAN interface (or all interfaces if 'ALL')."""
+        target = target_interface if target_interface is not None else self.selected_interface
+        target_guid_str = None
+
+        if target and target.upper() != "ALL":
+            if not self.interfaces:
+                self.interfaces = self.get_interfaces()
+            for iface in self.interfaces:
+                if iface["name"].lower() == target.lower():
+                    target_guid_str = iface["guid"].lower()
+                    break
+
+        client_handle = wintypes.HANDLE()
+        negotiated_version = wintypes.DWORD()
+        ret = wlanapi.WlanOpenHandle(2, None, ctypes.byref(negotiated_version), ctypes.byref(client_handle))
+        if ret != 0:
+            return False
+
+        try:
+            p_list = ctypes.c_void_p()
+            ret = wlanapi.WlanEnumInterfaces(client_handle, None, ctypes.byref(p_list))
+            if ret != 0 or not p_list.value:
+                return False
+
+            try:
+                dw_items = ctypes.cast(p_list, ctypes.POINTER(wintypes.DWORD))[0]
+                if dw_items == 0:
+                    return False
+
+                offset = WLAN_INTERFACE_INFO_LIST.InterfaceInfo.offset
+                info_array_ptr = ctypes.cast(
+                    p_list.value + offset,
+                    ctypes.POINTER(WLAN_INTERFACE_INFO * dw_items)
+                )
+
+                scanned_any = False
+                for info in info_array_ptr.contents:
+                    if target_guid_str:
+                        curr_guid = _guid_to_str(info.InterfaceGuid).lower()
+                        if curr_guid != target_guid_str:
+                            continue
+                    wlanapi.WlanScan(client_handle, ctypes.byref(info.InterfaceGuid), None, None, None)
+                    scanned_any = True
+
+                # Fallback if specific GUID was not matched
+                if target_guid_str and not scanned_any:
+                    for info in info_array_ptr.contents:
+                        wlanapi.WlanScan(client_handle, ctypes.byref(info.InterfaceGuid), None, None, None)
+
+                return True
+            finally:
+                wlanapi.WlanFreeMemory(p_list)
+        except Exception:
+            return False
+        finally:
+            wlanapi.WlanCloseHandle(client_handle, None)
+
+    def scan_once(self) -> List[Dict[str, Any]]:
+        """Performs a single scan using the chosen Wi-Fi adapter, parses output, and evaluates networks."""
+        target = self.selected_interface or "ALL"
+
+        # 1. Trigger fresh scan
+        self.trigger_active_scan(target)
+        # Short settle delay for Windows driver
+        time.sleep(0.4)
+
+        # 2. Query BSSID list silently without popping up console window
+        args = ["wlan", "show", "networks"]
+        if target != "ALL":
+            args.append(f"interface={target}")
+        args.append("mode=bssid")
+
+        raw_output = self._run_netsh_silent(args, timeout=5)
+
+        # If chosen interface was unplugged mid-session, refresh and fall back to ALL
+        if target != "ALL" and "no such wireless interface" in raw_output.lower():
+            self.refresh_interfaces(notify=True)
+            if self.selected_interface == "ALL":
+                self.trigger_active_scan("ALL")
+                time.sleep(0.4)
+                raw_output = self._run_netsh_silent(["wlan", "show", "networks", "mode=bssid"], timeout=5)
 
         networks = self._parse_netsh_output(raw_output)
 
@@ -222,6 +368,7 @@ class WifiScanner:
 
     def _parse_netsh_output(self, output: str) -> List[Dict[str, Any]]:
         networks = []
+        current_interface = ""
         current_net = None
         current_bssid = None
 
@@ -230,10 +377,18 @@ class WifiScanner:
             if not line:
                 continue
 
+            iface_match = re.match(r"^Interface\s+name\s*:\s*(.*)$", line)
+            if iface_match:
+                current_interface = iface_match.group(1).strip()
+                current_net = None
+                current_bssid = None
+                continue
+
             ssid_match = re.match(r"^SSID\s+\d+\s*:\s*(.*)$", line)
             if ssid_match:
                 raw_ssid = ssid_match.group(1).strip()
                 current_net = {
+                    "interface": current_interface,
                     "ssid": raw_ssid if raw_ssid else "[Hidden]",
                     "auth": "Unknown",
                     "encryption": "Unknown",
@@ -283,19 +438,39 @@ class WifiScanner:
                     except ValueError:
                         pass
 
-        # Flatten BSSIDs
-        flat = []
+        # Flatten BSSIDs and deduplicate across multiple interfaces (keep strongest reception)
+        by_bssid: Dict[str, Dict[str, Any]] = {}
         for n in networks:
+            iface = n.get("interface", "")
             for b in n["bssids"]:
-                flat.append({
+                bssid = b["bssid"]
+                item = {
                     "ssid": n["ssid"],
-                    "bssid": b["bssid"],
+                    "bssid": bssid,
                     "signal_percent": b["signal_percent"],
                     "signal_dbm": b["signal_dbm"],
                     "radio_type": b["radio_type"],
                     "band": b["band"],
                     "channel": b["channel"],
                     "auth": n["auth"],
-                    "encryption": n["encryption"]
-                })
-        return flat
+                    "encryption": n["encryption"],
+                    "interface": iface,
+                    "interfaces_seen": [iface] if iface else []
+                }
+                if bssid not in by_bssid:
+                    by_bssid[bssid] = item
+                else:
+                    existing = by_bssid[bssid]
+                    if iface and iface not in existing["interfaces_seen"]:
+                        existing["interfaces_seen"].append(iface)
+                    # Preserve resolved SSID if one interface reported Hidden
+                    best_ssid = existing["ssid"]
+                    if best_ssid == "[Hidden]" and item["ssid"] != "[Hidden]":
+                        best_ssid = item["ssid"]
+                    if item["signal_percent"] > existing["signal_percent"]:
+                        item["interfaces_seen"] = existing["interfaces_seen"]
+                        item["ssid"] = best_ssid
+                        by_bssid[bssid] = item
+                    else:
+                        existing["ssid"] = best_ssid
+        return list(by_bssid.values())

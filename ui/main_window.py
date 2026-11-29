@@ -44,6 +44,7 @@ class MainWindow(ctk.CTk):
         # Connect Scanner Callbacks
         self.scanner.on_results = self._on_scan_results
         self.scanner.on_starlink_detected = self._on_starlink_detected
+        self.scanner.on_interfaces_updated = self._on_interfaces_updated
 
         self._alerted_bssids = set()
 
@@ -69,7 +70,7 @@ class MainWindow(ctk.CTk):
 
         ctk.CTkLabel(
             title_box,
-            text="v1.0.9 Professional Edition",
+            text="v1.0.10 Professional Edition",
             font=ctk.CTkFont(size=11),
             text_color="#64748B"
         ).pack(side="left", padx=(12, 0))
@@ -150,6 +151,13 @@ class MainWindow(ctk.CTk):
     def _on_pin_updated(self):
         self.pinned_tab.refresh_pinned()
         self.scan_tab.refresh_list()
+
+    def _on_interfaces_updated(self, interfaces: List[Dict[str, Any]], selected_name: str):
+        self.after(0, lambda: self._apply_interfaces_updated(interfaces, selected_name))
+
+    def _apply_interfaces_updated(self, interfaces: List[Dict[str, Any]], selected_name: str):
+        self.scan_tab.update_adapter_options(interfaces, selected_name)
+        self.settings_tab.update_adapter_options(interfaces, selected_name)
 
     def _on_closing(self):
         self.scanner.stop_scan()
