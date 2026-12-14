@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.starlinks.scanner.data.local.ScoringConfigManager
 import com.starlinks.scanner.data.model.WifiNetwork
 import com.starlinks.scanner.scanner.WifiDistanceEstimator
 import com.starlinks.scanner.ui.components.SpatialGlassCard
@@ -75,9 +76,12 @@ fun ProximityScreen(networks: List<WifiNetwork>) {
         }
     }
 
-    val selectedNetwork = remember(networks, selectedBssid) {
+    val scoringConfig by ScoringConfigManager.config.collectAsState()
+    val minScoreThreshold = scoringConfig.minScore
+
+    val selectedNetwork = remember(networks, selectedBssid, minScoreThreshold) {
         networks.find { it.bssid == selectedBssid }
-            ?: networks.firstOrNull { it.score >= 40 }
+            ?: networks.firstOrNull { it.score >= minScoreThreshold }
             ?: networks.firstOrNull()
     }
 
@@ -131,7 +135,7 @@ fun ProximityScreen(networks: List<WifiNetwork>) {
             ) {
                 items(networks.take(8), key = { it.bssid }) { net ->
                     val isSelected = net.bssid == selectedNetwork?.bssid
-                    val isStarlink = net.score >= 40
+                    val isStarlink = net.score >= minScoreThreshold
                     val pillAccent = if (isStarlink) StarlinkCyan else StarlinkGreen
 
                     Row(
@@ -270,7 +274,7 @@ fun ProximityScreen(networks: List<WifiNetwork>) {
 
                     val isTarget = net.bssid == selectedNetwork?.bssid
                     val blipColor = when {
-                        net.score >= 40 -> StarlinkGreen
+                        net.score >= minScoreThreshold -> StarlinkGreen
                         isTarget -> StarlinkCyan
                         else -> Color(0xFF94A3B8)
                     }
@@ -301,7 +305,7 @@ fun ProximityScreen(networks: List<WifiNetwork>) {
 
         // Spatial Telemetry Card
         if (selectedNetwork != null) {
-            val isStarlink = selectedNetwork.score >= 40
+            val isStarlink = selectedNetwork.score >= minScoreThreshold
             SpatialGlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = 24.dp,

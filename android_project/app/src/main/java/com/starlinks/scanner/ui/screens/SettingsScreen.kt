@@ -23,6 +23,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.starlinks.scanner.data.local.ScoringConfig
+import com.starlinks.scanner.data.local.ScoringConfigManager
 import com.starlinks.scanner.scanner.StarlinkScorer
 import com.starlinks.scanner.service.AdbConnectionManager
 import com.starlinks.scanner.service.ScanForegroundService
@@ -33,6 +35,7 @@ import com.starlinks.scanner.ui.components.SpatialPillBadge
 import com.starlinks.scanner.ui.components.SpatialPillButton
 import com.starlinks.scanner.ui.components.SpatialScreenHeader
 import com.starlinks.scanner.ui.theme.*
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen() {
@@ -47,6 +50,7 @@ fun SettingsScreen() {
     var showAdbDialog by remember { mutableStateOf(false) }
     var throttlingStatus by remember { mutableStateOf(ShellStatusHelper.getScanThrottlingStatus(context)) }
     var privilegeLevel by remember { mutableStateOf(ShellStatusHelper.getShellPrivilegeLevel()) }
+    val scoringConfig by ScoringConfigManager.config.collectAsState()
 
     if (showGuideDialog) {
         TurboGuideDialog(
@@ -309,7 +313,173 @@ fun SettingsScreen() {
             )
         }
 
-        // 4. SpaceX Active OUIs Spatial Card
+        // 4. Scoring Weights & Minimum Threshold Spatial Card
+        SpatialSettingsCard(
+            title = "امتیازدهی پارامترها و حداقل امتیاز تشخیص",
+            icon = Icons.Default.Tune
+        ) {
+            val weights = scoringConfig.weights
+
+            // Minimum Score Threshold Highlight Box
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(StarlinkCyan.copy(alpha = 0.10f))
+                    .border(0.8.dp, StarlinkCyan.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .padding(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "حداقل امتیاز تشخیص استارلینک",
+                            color = StarlinkTextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "شبکه‌هایی با امتیاز مساوی یا بیشتر به عنوان استارلینک ثبت می‌شوند",
+                            color = StarlinkTextSecondary,
+                            fontSize = 10.5.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    SpatialPillBadge(
+                        text = "${scoringConfig.minScore} امتیاز",
+                        color = StarlinkGreen
+                    )
+                }
+
+                Slider(
+                    value = scoringConfig.minScore.toFloat(),
+                    onValueChange = { value ->
+                        ScoringConfigManager.updateConfig(
+                            context,
+                            scoringConfig.copy(minScore = value.roundToInt())
+                        )
+                    },
+                    valueRange = 10f..120f,
+                    steps = 21
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Individual Parameter Weight Sliders
+            SpatialWeightSliderRow(
+                label = "تطابق مک‌آدرس SpaceX (OUI Match)",
+                value = weights.ouiMatch,
+                range = 0f..100f,
+                onValueChange = { v ->
+                    ScoringConfigManager.updateConfig(
+                        context,
+                        scoringConfig.copy(weights = weights.copy(ouiMatch = v))
+                    )
+                }
+            )
+            SpatialWeightSliderRow(
+                label = "تگ سخت‌افزاری (Vendor IE)",
+                value = weights.vendorIE,
+                range = 0f..50f,
+                onValueChange = { v ->
+                    ScoringConfigManager.updateConfig(
+                        context,
+                        scoringConfig.copy(weights = weights.copy(vendorIE = v))
+                    )
+                }
+            )
+            SpatialWeightSliderRow(
+                label = "پشتیبانی HT / VHT (سرعت بالا)",
+                value = weights.htVht,
+                range = 0f..50f,
+                onValueChange = { v ->
+                    ScoringConfigManager.updateConfig(
+                        context,
+                        scoringConfig.copy(weights = weights.copy(htVht = v))
+                    )
+                }
+            )
+            SpatialWeightSliderRow(
+                label = "پشتیبانی Wi-Fi 6 (802.11ax HE)",
+                value = weights.he,
+                range = 0f..50f,
+                onValueChange = { v ->
+                    ScoringConfigManager.updateConfig(
+                        context,
+                        scoringConfig.copy(weights = weights.copy(he = v))
+                    )
+                }
+            )
+            SpatialWeightSliderRow(
+                label = "شبکه مخفی (Hidden SSID)",
+                value = weights.hidden,
+                range = 0f..50f,
+                onValueChange = { v ->
+                    ScoringConfigManager.updateConfig(
+                        context,
+                        scoringConfig.copy(weights = weights.copy(hidden = v))
+                    )
+                }
+            )
+            SpatialWeightSliderRow(
+                label = "کانال متداول استارلینک",
+                value = weights.starlinkChannel,
+                range = 0f..50f,
+                onValueChange = { v ->
+                    ScoringConfigManager.updateConfig(
+                        context,
+                        scoringConfig.copy(weights = weights.copy(starlinkChannel = v))
+                    )
+                }
+            )
+            SpatialWeightSliderRow(
+                label = "خوشه فرستنده‌ها (BSSID Cluster)",
+                value = weights.cluster,
+                range = 0f..50f,
+                onValueChange = { v ->
+                    ScoringConfigManager.updateConfig(
+                        context,
+                        scoringConfig.copy(weights = weights.copy(cluster = v))
+                    )
+                }
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.10f),
+                thickness = 0.7.dp,
+                modifier = Modifier.padding(bottom = 10.dp)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SpatialPillBadge(
+                    text = "حداکثر امتیاز کل: ${scoringConfig.maxPossibleScore}",
+                    color = StarlinkCyan
+                )
+                SpatialPillButton(
+                    text = "بازنشانی پیش‌فرض",
+                    icon = Icons.Default.RestartAlt,
+                    accentColor = StarlinkAmber,
+                    filled = false,
+                    contentColor = StarlinkAmber,
+                    onClick = {
+                        ScoringConfigManager.resetDefaults(context)
+                        Toast.makeText(context, "امتیازها به حالت پیش‌فرض بازگشت", Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+        }
+
+        // 5. SpaceX Active OUIs Spatial Card
         SpatialSettingsCard(
             title = "پیشوندهای مک‌آدرس SpaceX (OUIs)",
             icon = Icons.Default.Router
@@ -368,7 +538,7 @@ fun SettingsScreen() {
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
-                SpatialPillBadge(text = "v1.1.0 Spatial UI", color = StarlinkGreen)
+                SpatialPillBadge(text = "v1.1.1 Spatial UI", color = StarlinkGreen)
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
@@ -412,5 +582,38 @@ fun SpatialSettingsCard(
             Text(title, color = StarlinkCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
         content()
+    }
+}
+
+@Composable
+private fun SpatialWeightSliderRow(
+    label: String,
+    value: Int,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Int) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                color = StarlinkTextSecondary,
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f)
+            )
+            SpatialPillBadge(
+                text = "$value pt",
+                color = if (value > 0) StarlinkCyan else Color(0xFF64748B)
+            )
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onValueChange((it / 5f).roundToInt() * 5) },
+            valueRange = range,
+            steps = ((range.endInclusive - range.start) / 5f).toInt() - 1
+        )
     }
 }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.starlinks.scanner"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.1.0"
+        versionCode = 12
+        versionName = "1.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -97,6 +97,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.kotlinx.coroutines.android)
 
-    // Embedded ADB Client for Wireless Debugging
-    implementation("dev.mobile:dadb:1.2.6")
+    // Embedded ADB Client with Android 11+ Wireless Debugging (TLS 1.3 STLS + SPAKE2 Pairing)
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    implementation("com.github.MuntashirAkon:sun-security-android:1.1")
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
 }

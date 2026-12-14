@@ -42,8 +42,11 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
     val connectionState by AdbConnectionManager.connectionState.collectAsState()
     val logs by AdbConnectionManager.logs.collectAsState()
 
+    var activeTab by remember { mutableStateOf(0) } // 0 = Connect, 1 = Pair
     var hostInput by remember { mutableStateOf(AdbConnectionManager.lastHost) }
     var portInput by remember { mutableStateOf(AdbConnectionManager.lastPort.toString()) }
+    var pairPortInput by remember { mutableStateOf("") }
+    var pairCodeInput by remember { mutableStateOf("") }
     var customCommand by remember { mutableStateOf("") }
     val detectedWifiIp = remember { ShellStatusHelper.getLocalWifiIpAddress() }
 
@@ -55,6 +58,13 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
         }
     }
 
+    // Auto-switch to Connect tab once pairing succeeds
+    LaunchedEffect(connectionState) {
+        if (connectionState is AdbConnectionState.Paired) {
+            activeTab = 0
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -62,7 +72,7 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
         SpatialDialogContainer(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.90f)
+                .fillMaxHeight(0.92f)
         ) {
             // Header
             Row(
@@ -87,12 +97,19 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "اتصال به اشکال‌زدایی بی‌سیم (ADB)",
-                        color = StarlinkTextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column {
+                        Text(
+                            text = "اشکال‌زدایی بی‌سیم (ADB TLS 1.3)",
+                            color = StarlinkTextPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "پشتیبانی کامل از جفت‌سازی و STLS اندروید ۱۱+",
+                            color = StarlinkTextSecondary,
+                            fontSize = 10.sp
+                        )
+                    }
                 }
 
                 Box(
@@ -114,6 +131,32 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            // Spatial Segmented Mode Switcher (Connect vs Pair)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(SpatialGlassInner)
+                    .border(0.8.dp, SpatialRimMid, CircleShape)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                SpatialModeTab(
+                    label = "⚡ اتصال (Connect)",
+                    selected = activeTab == 0,
+                    onClick = { activeTab = 0 },
+                    modifier = Modifier.weight(1f)
+                )
+                SpatialModeTab(
+                    label = "🔐 جفت‌سازی (Pair - بار اول)",
+                    selected = activeTab == 1,
+                    onClick = { activeTab = 1 },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
             // Connection State Banner
             when (val state = connectionState) {
                 is AdbConnectionState.Connected -> {
@@ -127,13 +170,14 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Default.CheckCircle, contentDescription = null, tint = StarlinkGreen, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
+                                val endpoint = if (state.port > 0) "${state.host}:${state.port}" else state.host
                                 Text(
-                                    text = "متصل به ${state.host}:${state.port} (UID 2000)",
+                                    text = "متصل به $endpoint (UID 2000)",
                                     color = StarlinkGreen,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -151,7 +195,7 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
                         }
                     }
                 }
-                is AdbConnectionState.Connecting -> {
+                is AdbConnectionState.Connecting, is AdbConnectionState.Pairing -> {
                     SpatialGlassCard(
                         cornerRadius = 14.dp,
                         accentColor = StarlinkCyan,
@@ -165,9 +209,30 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "در حال اتصال به ADB و احراز هویت...",
+                                text = if (state is AdbConnectionState.Pairing)
+                                    "در حال جفت‌سازی امن SPAKE2..."
+                                else
+                                    "در حال اتصال امن TLS 1.3 و احراز هویت...",
                                 color = StarlinkCyan,
                                 fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+                is AdbConnectionState.Paired -> {
+                    SpatialGlassCard(
+                        cornerRadius = 14.dp,
+                        accentColor = StarlinkGreen,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Verified, contentDescription = null, tint = StarlinkGreen, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "جفت‌سازی انجام شد! اکنون روی «اتصال خودکار» یا «اتصال و بهینه‌سازی» بزنید.",
+                                color = StarlinkGreen,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -197,41 +262,16 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = "برای اتصال خودکار، پورت صفحه Wireless Debugging را وارد کنید:",
+                            text = if (activeTab == 0)
+                                "اگر بار اول است، ابتدا در تب «جفت‌سازی (Pair)» کد ۶ رقمی را وارد کنید؛ سپس اینجا متصل شوید."
+                            else
+                                "در تنظیمات Wireless Debugging گزینه «Pair device with pairing code» را بزنید و پورت و کد ۶ رقمی را وارد کنید:",
                             color = StarlinkTextSecondary,
-                            fontSize = 11.sp
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
                         )
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Guide Banner
-            SpatialGlassCard(
-                cornerRadius = 14.dp,
-                accentColor = StarlinkCyan,
-                contentPadding = PaddingValues(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Info, contentDescription = null, tint = StarlinkCyan, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "پورت را از کجا پیدا کنیم؟",
-                        color = StarlinkCyan,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "۱. پورت را از صفحه اصلی Wireless Debugging (عدد بعد از دو‌نقطه در بخش IP address & Port) وارد کنید.\n" +
-                        "۲. از باز کردن «Pair with device» خودداری کنید؛ پورت آن موقتی است.\n" +
-                        "۳. در گوشی شیائومی/پوکو: گزینه «Wireless debugging (Security settings)» را هم فعال کنید.",
-                    color = StarlinkTextSecondary,
-                    fontSize = 10.sp,
-                    lineHeight = 14.sp
-                )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -259,82 +299,132 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Input Fields (IP & Port)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = hostInput,
-                    onValueChange = { hostInput = it },
-                    label = { Text("آدرس IP", fontSize = 11.sp) },
-                    modifier = Modifier.weight(1.3f),
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = StarlinkCyan,
-                        unfocusedBorderColor = SpatialRimMid,
-                        focusedTextColor = StarlinkTextPrimary,
-                        unfocusedTextColor = StarlinkTextPrimary,
-                        focusedContainerColor = SpatialGlassInner,
-                        unfocusedContainerColor = SpatialGlassInner
-                    )
-                )
+            val isBusy = connectionState is AdbConnectionState.Connecting || connectionState is AdbConnectionState.Pairing
 
-                OutlinedTextField(
-                    value = portInput,
-                    onValueChange = { portInput = it.filter { char -> char.isDigit() } },
-                    label = { Text("پورت (Port)", fontSize = 11.sp) },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = StarlinkCyan,
-                        unfocusedBorderColor = SpatialRimMid,
-                        focusedTextColor = StarlinkTextPrimary,
-                        unfocusedTextColor = StarlinkTextPrimary,
-                        focusedContainerColor = SpatialGlassInner,
-                        unfocusedContainerColor = SpatialGlassInner
+            if (activeTab == 0) {
+                // CONNECT TAB
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = hostInput,
+                        onValueChange = { hostInput = it },
+                        label = { Text("آدرس IP", fontSize = 11.sp) },
+                        modifier = Modifier.weight(1.3f),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = spatialFieldColors()
                     )
-                )
+
+                    OutlinedTextField(
+                        value = portInput,
+                        onValueChange = { portInput = it.filter { char -> char.isDigit() } },
+                        label = { Text("پورت اتصال", fontSize = 11.sp) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = spatialFieldColors()
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SpatialPillButton(
+                        text = "اتصال و بهینه‌سازی",
+                        icon = Icons.Default.Bolt,
+                        accentColor = StarlinkCyan,
+                        filled = true,
+                        enabled = !isBusy,
+                        contentColor = Color(0xFF04121A),
+                        onClick = {
+                            val port = portInput.toIntOrNull() ?: 5555
+                            AdbConnectionManager.connectAndOptimize(context, hostInput.trim(), port)
+                        },
+                        modifier = Modifier.weight(1.2f)
+                    )
+
+                    SpatialPillButton(
+                        text = "اتصال خودکار",
+                        icon = Icons.Default.Sensors,
+                        accentColor = StarlinkGreen,
+                        filled = false,
+                        enabled = !isBusy,
+                        contentColor = StarlinkGreen,
+                        onClick = { AdbConnectionManager.autoConnectAndOptimize(context) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else {
+                // PAIR TAB (Android 11+ SPAKE2)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = hostInput,
+                        onValueChange = { hostInput = it },
+                        label = { Text("آدرس IP", fontSize = 11.sp) },
+                        modifier = Modifier.weight(1.2f),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = spatialFieldColors()
+                    )
+
+                    OutlinedTextField(
+                        value = pairPortInput,
+                        onValueChange = { pairPortInput = it.filter { char -> char.isDigit() } },
+                        label = { Text("پورت Pair", fontSize = 11.sp) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = spatialFieldColors()
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = pairCodeInput,
+                        onValueChange = { pairCodeInput = it.filter { char -> char.isDigit() }.take(6) },
+                        label = { Text("کد جفت‌سازی ۶ رقمی", fontSize = 11.sp) },
+                        modifier = Modifier.weight(1.1f),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = spatialFieldColors()
+                    )
+
+                    SpatialPillButton(
+                        text = "جفت‌سازی (Pair)",
+                        icon = Icons.Default.Link,
+                        accentColor = StarlinkGreen,
+                        filled = true,
+                        enabled = !isBusy && pairPortInput.isNotBlank() && pairCodeInput.length == 6,
+                        contentColor = Color(0xFF041C14),
+                        onClick = {
+                            val pPort = pairPortInput.toIntOrNull() ?: return@SpatialPillButton
+                            AdbConnectionManager.pairDevice(context, hostInput.trim(), pPort, pairCodeInput)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            // Actions Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SpatialPillButton(
-                    text = "اتصال و بهینه‌سازی",
-                    icon = Icons.Default.Bolt,
-                    accentColor = StarlinkCyan,
-                    filled = true,
-                    enabled = connectionState !is AdbConnectionState.Connecting,
-                    contentColor = Color(0xFF04121A),
-                    onClick = {
-                        val port = portInput.toIntOrNull() ?: 5555
-                        AdbConnectionManager.connectAndOptimize(context, hostInput.trim(), port)
-                    },
-                    modifier = Modifier.weight(1.25f)
-                )
-
-                SpatialPillButton(
-                    text = "مشاهده پورت",
-                    icon = Icons.Default.SettingsSuggest,
-                    accentColor = StarlinkCyan,
-                    filled = false,
-                    contentColor = StarlinkCyan,
-                    onClick = { ShellStatusHelper.openDeveloperOptions(context) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Console Header
+            // Developer Options shortcut
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -346,15 +436,27 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = "پاکسازی لاگ",
-                    color = StarlinkTextSecondary,
-                    fontSize = 10.sp,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { AdbConnectionManager.clearLogs() }
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "⚙ تنظیمات توسعه‌دهنده",
+                        color = StarlinkCyan,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { ShellStatusHelper.openDeveloperOptions(context) }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                    Text(
+                        text = "پاکسازی لاگ",
+                        color = StarlinkTextSecondary,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { AdbConnectionManager.clearLogs() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(4.dp))
@@ -374,10 +476,11 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "هنوز دستوری اجرا نشده است.\nبرای اتصال خودکار روی دکمه بالا بزنید.",
+                            text = "هنوز دستوری اجرا نشده است.\nبار اول در تب «جفت‌سازی» کد ۶ رقمی را ثبت کنید، سپس متصل شوید.",
                             color = Color(0xFF475569),
                             fontSize = 12.sp,
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(16.dp)
                         )
                     }
                 } else {
@@ -393,7 +496,7 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
                                 color = when {
                                     log.contains("❌") -> StarlinkRed
                                     log.contains("✅") || log.contains("⚡") || log.contains("🚀") -> StarlinkGreen
-                                    log.contains("⚠️") -> StarlinkAmber
+                                    log.contains("⚠️") || log.contains("👉") -> StarlinkAmber
                                     else -> Color(0xFFCBD5E1)
                                 },
                                 fontSize = 11.sp,
@@ -420,14 +523,7 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = StarlinkCyan,
-                        unfocusedBorderColor = SpatialRimMid,
-                        focusedTextColor = StarlinkTextPrimary,
-                        unfocusedTextColor = StarlinkTextPrimary,
-                        focusedContainerColor = SpatialGlassInner,
-                        unfocusedContainerColor = SpatialGlassInner
-                    )
+                    colors = spatialFieldColors()
                 )
 
                 Spacer(modifier = Modifier.width(8.dp))
@@ -446,6 +542,45 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun spatialFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = StarlinkCyan,
+    unfocusedBorderColor = SpatialRimMid,
+    focusedTextColor = StarlinkTextPrimary,
+    unfocusedTextColor = StarlinkTextPrimary,
+    focusedContainerColor = SpatialGlassInner,
+    unfocusedContainerColor = SpatialGlassInner
+)
+
+@Composable
+private fun SpatialModeTab(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(if (selected) StarlinkCyan.copy(alpha = 0.22f) else Color.Transparent)
+            .then(
+                if (selected) Modifier.border(0.8.dp, StarlinkCyan.copy(alpha = 0.7f), CircleShape)
+                else Modifier
+            )
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) StarlinkCyan else StarlinkTextSecondary,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
     }
 }
 

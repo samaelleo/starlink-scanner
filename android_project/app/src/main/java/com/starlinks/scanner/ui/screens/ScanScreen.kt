@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.starlinks.scanner.data.local.ScoringConfigManager
 import com.starlinks.scanner.data.model.WifiNetwork
 import com.starlinks.scanner.service.ShellStatusHelper
 import com.starlinks.scanner.service.ThrottlingStatus
@@ -63,6 +64,9 @@ fun ScanScreen(
     var showGuideDialog by remember { mutableStateOf(false) }
     var showAdbDialog by remember { mutableStateOf(false) }
     var throttlingStatus by remember { mutableStateOf(ShellStatusHelper.getScanThrottlingStatus(context)) }
+    val scoringConfig by ScoringConfigManager.config.collectAsState()
+    val minScoreThreshold = scoringConfig.minScore
+    val maxPossibleScore = scoringConfig.maxPossibleScore
 
     if (showGuideDialog) {
         TurboGuideDialog(
@@ -82,8 +86,8 @@ fun ScanScreen(
         )
     }
 
-    val filtered = remember(networks, starlinkOnly) {
-        if (starlinkOnly) networks.filter { it.score >= 40 } else networks
+    val filtered = remember(networks, starlinkOnly, minScoreThreshold) {
+        if (starlinkOnly) networks.filter { it.score >= minScoreThreshold } else networks
     }
 
     Column(
@@ -120,10 +124,10 @@ fun ScanScreen(
             )
             SpatialStatTile(
                 label = "استارلینک",
-                value = networks.count { it.score >= 40 }.toString(),
+                value = networks.count { it.score >= minScoreThreshold }.toString(),
                 modifier = Modifier.weight(1f),
                 valueColor = StarlinkCyan,
-                accentColor = if (networks.any { it.score >= 40 }) StarlinkCyan else null
+                accentColor = if (networks.any { it.score >= minScoreThreshold }) StarlinkCyan else null
             )
             SpatialStatTile(
                 label = "اسکن #",
@@ -276,7 +280,12 @@ fun ScanScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(filtered, key = { it.bssid }) { net ->
-                    ExpandableNetworkCard(net = net, onPin = { onPinNetwork(net) })
+                    ExpandableNetworkCard(
+                        net = net,
+                        minScoreThreshold = minScoreThreshold,
+                        maxPossibleScore = maxPossibleScore,
+                        onPin = { onPinNetwork(net) }
+                    )
                 }
             }
         }
@@ -319,9 +328,14 @@ fun SpatialStatTile(
 }
 
 @Composable
-fun ExpandableNetworkCard(net: WifiNetwork, onPin: () -> Unit) {
+fun ExpandableNetworkCard(
+    net: WifiNetwork,
+    minScoreThreshold: Int = 40,
+    maxPossibleScore: Int = 135,
+    onPin: () -> Unit
+) {
     var expanded by remember { mutableStateOf(false) }
-    val isStarlink = net.score >= 40
+    val isStarlink = net.score >= minScoreThreshold
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = spring(
@@ -500,7 +514,7 @@ fun ExpandableNetworkCard(net: WifiNetwork, onPin: () -> Unit) {
                         color = StarlinkCyan
                     )
                     SpatialPillBadge(
-                        text = "مجموع: ${net.score} / 135",
+                        text = "مجموع: ${net.score} / $maxPossibleScore",
                         color = if (isStarlink) StarlinkGreen else StarlinkTextSecondary
                     )
                 }

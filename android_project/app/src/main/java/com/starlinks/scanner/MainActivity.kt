@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.starlinks.scanner.data.local.AppDatabase
+import com.starlinks.scanner.data.local.ScoringConfigManager
 import com.starlinks.scanner.service.ScanForegroundService
 import com.starlinks.scanner.ui.components.SpatialBackdrop
 import com.starlinks.scanner.ui.screens.HistoryScreen
@@ -78,6 +79,7 @@ class MainActivity : ComponentActivity() {
         )
 
         checkAndRequestPermissions()
+        ScoringConfigManager.init(this)
 
         val db = AppDatabase.getDatabase(this)
 

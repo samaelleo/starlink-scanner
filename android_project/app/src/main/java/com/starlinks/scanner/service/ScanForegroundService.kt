@@ -13,6 +13,7 @@ import android.os.IBinder
 import android.util.Log
 import com.starlinks.scanner.data.local.AppDatabase
 import com.starlinks.scanner.data.local.SavedStarlink
+import com.starlinks.scanner.data.local.ScoringConfigManager
 import com.starlinks.scanner.data.model.WifiNetwork
 import com.starlinks.scanner.scanner.StarlinkScorer
 import com.starlinks.scanner.scanner.WifiDistanceEstimator
@@ -78,6 +79,7 @@ class ScanForegroundService : Service() {
         notificationHelper = NotificationHelper(applicationContext)
         alarmManager = DetectionAlarmManager(applicationContext)
         db = AppDatabase.getDatabase(applicationContext)
+        ScoringConfigManager.init(applicationContext)
 
         notificationHelper.createChannels()
         registerReceiver(wifiScanReceiver, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION))
@@ -126,6 +128,10 @@ class ScanForegroundService : Service() {
                     clusterCounts[prefix] = (clusterCounts[prefix] ?: 0) + 1
                 }
 
+                val scoringConfig = ScoringConfigManager.config.value
+                scorer.weights = scoringConfig.weights
+                val minScoreThreshold = scoringConfig.minScore
+
                 var starlinkFoundCount = 0
 
                 for (r in results) {
@@ -148,11 +154,12 @@ class ScanForegroundService : Service() {
                         vhtCapable = vht,
                         heCapable = he,
                         vendorIEFound = false,
-                        clusterSize = clusterSize
+                        clusterSize = clusterSize,
+                        minScore = minScoreThreshold
                     )
 
                     val dist = WifiDistanceEstimator.estimateDistance(r.level, r.frequency)
-                    val isStarlink = breakdown.total >= 40
+                    val isStarlink = breakdown.total >= minScoreThreshold
 
                     val net = WifiNetwork(
                         bssid = bssid,

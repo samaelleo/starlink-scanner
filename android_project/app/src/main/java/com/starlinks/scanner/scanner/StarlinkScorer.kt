@@ -42,12 +42,15 @@ class StarlinkScorer(var weights: ScoringWeights = ScoringWeights()) {
         return false
     }
 
-    fun confidence(score: Int): StarlinkConfidence {
+    fun confidence(score: Int, minScore: Int = 40): StarlinkConfidence {
+        val highThreshold = maxOf(70, minScore + 25)
+        val veryHighThreshold = maxOf(90, minScore + 45)
+        val lowThreshold = maxOf(10, minScore / 2)
         return when {
-            score >= 90 -> StarlinkConfidence.VERY_HIGH
-            score >= 70 -> StarlinkConfidence.HIGH
-            score >= 40 -> StarlinkConfidence.MEDIUM
-            score >= 20 -> StarlinkConfidence.LOW
+            score >= veryHighThreshold -> StarlinkConfidence.VERY_HIGH
+            score >= highThreshold -> StarlinkConfidence.HIGH
+            score >= minScore -> StarlinkConfidence.MEDIUM
+            score >= lowThreshold -> StarlinkConfidence.LOW
             else -> StarlinkConfidence.NONE
         }
     }
@@ -60,7 +63,8 @@ class StarlinkScorer(var weights: ScoringWeights = ScoringWeights()) {
         vhtCapable: Boolean,
         heCapable: Boolean,
         vendorIEFound: Boolean,
-        clusterSize: Int
+        clusterSize: Int,
+        minScore: Int = 40
     ): ScoreBreakdown {
         val factors = mutableListOf<ScoringFactor>()
         var total = 0
@@ -105,6 +109,6 @@ class StarlinkScorer(var weights: ScoringWeights = ScoringWeights()) {
         total += pClust
         factors.add(ScoringFactor("BSSID Cluster ($clusterSize APs)", pClust, weights.cluster, clustMatched))
 
-        return ScoreBreakdown(total, confidence(total), factors)
+        return ScoreBreakdown(total, confidence(total, minScore), factors)
     }
 }
