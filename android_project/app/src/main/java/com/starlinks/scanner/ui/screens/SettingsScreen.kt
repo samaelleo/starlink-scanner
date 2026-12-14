@@ -538,7 +538,7 @@ fun SettingsScreen() {
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
-                SpatialPillBadge(text = "v1.1.1 Spatial UI", color = StarlinkGreen)
+                SpatialPillBadge(text = "v1.1.2 Spatial UI", color = StarlinkGreen)
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(

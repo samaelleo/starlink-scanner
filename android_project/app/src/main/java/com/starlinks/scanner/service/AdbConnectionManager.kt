@@ -351,21 +351,33 @@ object AdbConnectionManager {
 
         // Step 1: Disable Scan Throttling
         addLog("⚡ [دستور ۱/۳]: settings put global wifi_scan_throttle_enabled 0")
-        val res1 = runShell(manager, "settings put global wifi_scan_throttle_enabled 0")
-        if (res1.isNotBlank()) addLog("خروجی: $res1")
-        addLog("نتیجه: محدودیت فرکانس اسکن خاموش شد (اسکن توربو فعال گردید).")
+        try {
+            val res1 = runShell(manager, "settings put global wifi_scan_throttle_enabled 0")
+            if (res1.isNotBlank()) addLog("خروجی: $res1")
+            addLog("✅ نتیجه: محدودیت فرکانس اسکن خاموش شد (اسکن توربو فعال گردید).")
+        } catch (e: Exception) {
+            addLog("⚠️ خطا در دستور ۱/۳: ${e.localizedMessage}")
+        }
 
         // Step 2: Trigger hardware Wi-Fi scan
         addLog("📡 [دستور ۲/۳]: cmd wifi start-scan")
-        val res2 = runShell(manager, "cmd wifi start-scan")
-        if (res2.isNotBlank()) addLog("خروجی: $res2")
-        addLog("نتیجه: دستور آغاز اسکن سخت‌افزاری اجرا شد.")
+        try {
+            val res2 = runShell(manager, "cmd wifi start-scan")
+            if (res2.isNotBlank()) addLog("خروجی: $res2")
+            addLog("✅ نتیجه: دستور آغاز اسکن سخت‌افزاری اجرا شد.")
+        } catch (e: Exception) {
+            addLog("⚠️ خطا در دستور ۲/۳: ${e.localizedMessage}")
+        }
 
         // Step 3: Grant DUMP permission
         addLog("🛡 [دستور ۳/۳]: pm grant com.starlinks.scanner android.permission.DUMP")
-        val res3 = runShell(manager, "pm grant com.starlinks.scanner android.permission.DUMP")
-        if (res3.isNotBlank()) addLog("خروجی: $res3")
-        addLog("نتیجه: دسترسی به اطلاعات تشخیصی شبکه تایید شد.")
+        try {
+            val res3 = runShell(manager, "pm grant com.starlinks.scanner android.permission.DUMP")
+            if (res3.isNotBlank()) addLog("خروجی: $res3")
+            addLog("✅ نتیجه: دسترسی به اطلاعات تشخیصی شبکه بررسی/تایید شد.")
+        } catch (e: Exception) {
+            addLog("⚠️ خطا در دستور ۳/۳: ${e.localizedMessage}")
+        }
 
         addLog("----------------------------------------")
         addLog("🚀 سیستم بهینه‌سازی شد. اسکنر اکنون با نهایت سرعت و زنده عمل می‌کند.")
@@ -374,9 +386,25 @@ object AdbConnectionManager {
     private suspend fun runShell(manager: StarlinkAdbManager, command: String): String {
         return withContext(Dispatchers.IO) {
             val stream = manager.openStream("shell:$command")
+            val output = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
             try {
-                stream.openInputStream().bufferedReader(StandardCharsets.UTF_8).use { reader ->
-                    reader.readText().trim()
+                val input = stream.openInputStream()
+                while (true) {
+                    val read = try {
+                        input.read(buffer)
+                    } catch (e: java.io.IOException) {
+                        val msg = e.message?.lowercase(Locale.ROOT) ?: ""
+                        if (msg.contains("stream closed") || msg.contains("eof")) {
+                            -1
+                        } else {
+                            throw e
+                        }
+                    }
+                    if (read == -1) break
+                    if (read > 0) {
+                        output.write(buffer, 0, read)
+                    }
                 }
             } finally {
                 try {
@@ -384,6 +412,7 @@ object AdbConnectionManager {
                 } catch (_: Exception) {
                 }
             }
+            output.toString(StandardCharsets.UTF_8.name()).trim()
         }
     }
 
