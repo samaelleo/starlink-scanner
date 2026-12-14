@@ -113,8 +113,8 @@ private class StarlinkAdbManager(context: Context) : AbsAdbConnectionManager() {
             writeCertificateToFile(context, certImpl)
         }
 
-        mPrivateKey = loadedKey
-        mCertificate = loadedCert
+        mPrivateKey = loadedKey!!
+        mCertificate = loadedCert!!
     }
 
     override fun getPrivateKey(): PrivateKey = mPrivateKey
