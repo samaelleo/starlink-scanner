@@ -38,6 +38,9 @@ class ScanForegroundService : Service() {
         private val _scanCount = MutableStateFlow(0)
         val scanCount: StateFlow<Int> = _scanCount.asStateFlow()
 
+        private val _isUsingAdbScan = MutableStateFlow(false)
+        val isUsingAdbScan: StateFlow<Boolean> = _isUsingAdbScan.asStateFlow()
+
         fun start(context: Context) {
             val intent = Intent(context, ScanForegroundService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -95,20 +98,49 @@ class ScanForegroundService : Service() {
         return START_STICKY
     }
 
+    private data class RawApScan(
+        val bssid: String,
+        val ssid: String,
+        val level: Int,
+        val frequency: Int,
+        val capabilities: String,
+        val isHeFromStandard: Boolean = false
+    )
+
     private fun startScanLoop() {
         scanJob?.cancel()
         scanJob = serviceScope.launch {
             while (isActive) {
                 try {
-                    @Suppress("DEPRECATION")
-                    wifiManager.startScan()
-                    if (AdbConnectionManager.isConnected()) {
-                        AdbConnectionManager.triggerHardwareScan()
+                    val locationOn = locationProvider.isLocationEnabled()
+                    val adbConnected = AdbConnectionManager.isConnected()
+
+                    if (!locationOn && adbConnected) {
+                        // Location is OFF -> Scan directly via ADB (cmd wifi start-scan + list-scan-results)
+                        val adbResults = AdbConnectionManager.fetchScanResultsViaAdb(triggerScanFirst = true)
+                        if (adbResults.isNotEmpty()) {
+                            val rawList = adbResults.map {
+                                RawApScan(
+                                    bssid = it.bssid,
+                                    ssid = it.ssid,
+                                    level = it.level,
+                                    frequency = it.frequency,
+                                    capabilities = it.capabilities
+                                )
+                            }
+                            evaluateAndPublish(rawList, fromAdb = true)
+                        }
+                    } else {
+                        @Suppress("DEPRECATION")
+                        wifiManager.startScan()
+                        if (adbConnected) {
+                            AdbConnectionManager.triggerHardwareScan()
+                        }
                     }
                 } catch (e: Exception) {
                     Log.e("StarlinkScanner", "Wifi startScan error: ${e.message}")
                 }
-                // Check scan results or sleep for next scan interval
+                // Sleep for next scan interval
                 delay(scanIntervalMs)
             }
         }
@@ -119,91 +151,123 @@ class ScanForegroundService : Service() {
         serviceScope.launch(Dispatchers.IO) {
             try {
                 val results: List<ScanResult> = wifiManager.scanResults ?: emptyList()
-                val evaluated = mutableListOf<WifiNetwork>()
-
-                // Cluster counts
-                val clusterCounts = mutableMapOf<String, Int>()
-                for (r in results) {
-                    val prefix = r.BSSID.take(14).uppercase()
-                    clusterCounts[prefix] = (clusterCounts[prefix] ?: 0) + 1
-                }
-
-                val scoringConfig = ScoringConfigManager.config.value
-                scorer.weights = scoringConfig.weights
-                val minScoreThreshold = scoringConfig.minScore
-
-                var starlinkFoundCount = 0
-
-                for (r in results) {
-                    val bssid = r.BSSID.uppercase()
-                    val ssid = r.SSID ?: "[Hidden]"
-                    val channel = frequencyToChannel(r.frequency)
-                    val clusterSize = clusterCounts[bssid.take(14)] ?: 1
-
-                    // Inspect capabilities
-                    val caps = r.capabilities ?: ""
-                    val ht = caps.contains("HT") || caps.contains("WPA")
-                    val vht = caps.contains("VHT")
-                    val he = caps.contains("HE") || (Build.VERSION.SDK_INT >= 30 && r.wifiStandard == ScanResult.WIFI_STANDARD_11AX)
-
-                    val breakdown = scorer.scoreWithBreakdown(
-                        bssid = bssid,
-                        ssid = ssid,
-                        channel = channel,
-                        htCapable = ht,
-                        vhtCapable = vht,
-                        heCapable = he,
-                        vendorIEFound = false,
-                        clusterSize = clusterSize,
-                        minScore = minScoreThreshold
-                    )
-
-                    val dist = WifiDistanceEstimator.estimateDistance(r.level, r.frequency)
-                    val isStarlink = breakdown.total >= minScoreThreshold
-
-                    val net = WifiNetwork(
-                        bssid = bssid,
-                        ssid = ssid,
-                        signalStrength = r.level,
-                        frequency = r.frequency,
-                        channel = channel,
-                        capabilities = caps,
-                        isHidden = ssid.isBlank() || ssid == "[Hidden]",
-                        score = breakdown.total,
-                        confidence = breakdown.confidence,
-                        vendorIEFound = false,
-                        htCapable = ht,
-                        vhtCapable = vht,
-                        heCapable = he,
-                        estimatedDistanceMeters = dist.estimatedMeters,
-                        distanceMin = dist.minMeters,
-                        distanceMax = dist.maxMeters,
-                        factors = breakdown.factors
-                    )
-                    evaluated.add(net)
-
-                    if (isStarlink) {
-                        starlinkFoundCount++
-                        handleStarlinkDetected(net)
+                if (results.isEmpty() && AdbConnectionManager.isConnected()) {
+                    val adbResults = AdbConnectionManager.fetchScanResultsViaAdb(triggerScanFirst = false)
+                    if (adbResults.isNotEmpty()) {
+                        val rawList = adbResults.map {
+                            RawApScan(
+                                bssid = it.bssid,
+                                ssid = it.ssid,
+                                level = it.level,
+                                frequency = it.frequency,
+                                capabilities = it.capabilities
+                            )
+                        }
+                        evaluateAndPublish(rawList, fromAdb = true)
                     }
+                    return@launch
                 }
 
-                evaluated.sortByDescending { it.score }
-                _networks.value = evaluated
-                _scanCount.value += 1
-
-                val updatedNotif = notificationHelper.buildScanNotification(
-                    _scanCount.value,
-                    evaluated.size,
-                    starlinkFoundCount
-                ).build()
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-                nm.notify(NotificationHelper.NOTIF_SCAN_ID, updatedNotif)
-
+                val rawList = results.map { r ->
+                    val isHeStd = Build.VERSION.SDK_INT >= 30 && r.wifiStandard == ScanResult.WIFI_STANDARD_11AX
+                    RawApScan(
+                        bssid = r.BSSID.uppercase(),
+                        ssid = r.SSID ?: "[Hidden]",
+                        level = r.level,
+                        frequency = r.frequency,
+                        capabilities = r.capabilities ?: "",
+                        isHeFromStandard = isHeStd
+                    )
+                }
+                evaluateAndPublish(rawList, fromAdb = false)
             } catch (e: Exception) {
                 Log.e("StarlinkScanner", "Error processing scan results: ${e.message}")
             }
         }
+    }
+
+    private suspend fun evaluateAndPublish(rawResults: List<RawApScan>, fromAdb: Boolean) {
+        val evaluated = mutableListOf<WifiNetwork>()
+
+        // Cluster counts
+        val clusterCounts = mutableMapOf<String, Int>()
+        for (r in rawResults) {
+            val prefix = r.bssid.take(14).uppercase()
+            clusterCounts[prefix] = (clusterCounts[prefix] ?: 0) + 1
+        }
+
+        val scoringConfig = ScoringConfigManager.config.value
+        scorer.weights = scoringConfig.weights
+        val minScoreThreshold = scoringConfig.minScore
+
+        var starlinkFoundCount = 0
+
+        for (r in rawResults) {
+            val bssid = r.bssid.uppercase()
+            val ssid = if (r.ssid.isBlank()) "[Hidden]" else r.ssid
+            val channel = frequencyToChannel(r.frequency)
+            val clusterSize = clusterCounts[bssid.take(14)] ?: 1
+
+            // Inspect capabilities
+            val caps = r.capabilities
+            val ht = caps.contains("HT") || caps.contains("WPA") || caps.contains("RSN")
+            val vht = caps.contains("VHT") || r.frequency >= 5000
+            val he = caps.contains("HE") || r.isHeFromStandard
+
+            val breakdown = scorer.scoreWithBreakdown(
+                bssid = bssid,
+                ssid = ssid,
+                channel = channel,
+                htCapable = ht,
+                vhtCapable = vht,
+                heCapable = he,
+                vendorIEFound = false,
+                clusterSize = clusterSize,
+                minScore = minScoreThreshold
+            )
+
+            val dist = WifiDistanceEstimator.estimateDistance(r.level, r.frequency)
+            val isStarlink = breakdown.total >= minScoreThreshold
+
+            val net = WifiNetwork(
+                bssid = bssid,
+                ssid = ssid,
+                signalStrength = r.level,
+                frequency = r.frequency,
+                channel = channel,
+                capabilities = caps,
+                isHidden = ssid.isBlank() || ssid == "[Hidden]",
+                score = breakdown.total,
+                confidence = breakdown.confidence,
+                vendorIEFound = false,
+                htCapable = ht,
+                vhtCapable = vht,
+                heCapable = he,
+                estimatedDistanceMeters = dist.estimatedMeters,
+                distanceMin = dist.minMeters,
+                distanceMax = dist.maxMeters,
+                factors = breakdown.factors
+            )
+            evaluated.add(net)
+
+            if (isStarlink) {
+                starlinkFoundCount++
+                handleStarlinkDetected(net)
+            }
+        }
+
+        evaluated.sortByDescending { it.score }
+        _isUsingAdbScan.value = fromAdb
+        _networks.value = evaluated
+        _scanCount.value += 1
+
+        val updatedNotif = notificationHelper.buildScanNotification(
+            _scanCount.value,
+            evaluated.size,
+            starlinkFoundCount
+        ).build()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        nm.notify(NotificationHelper.NOTIF_SCAN_ID, updatedNotif)
     }
 
     private suspend fun handleStarlinkDetected(net: WifiNetwork) {

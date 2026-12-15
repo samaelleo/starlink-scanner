@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Location
 import android.location.LocationManager
+import android.os.Build
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -25,8 +26,25 @@ class LocationProvider(context: Context) {
 
     private var lastKnownValidLocation: Location? = null
 
+    fun isLocationEnabled(): Boolean {
+        val lm = locationManager ?: return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lm.isLocationEnabled
+            } else {
+                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     @SuppressLint("MissingPermission")
     suspend fun getBestLocation(): Location? {
+        if (!isLocationEnabled()) {
+            return null
+        }
         // Step 1: Check fused lastLocation first (instant 0ms response!)
         val cachedFused = getLastLocationAsync()
         if (cachedFused != null) {

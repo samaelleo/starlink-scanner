@@ -56,6 +56,14 @@ sealed class AdbConnectionState {
     data class Error(val message: String) : AdbConnectionState()
 }
 
+data class AdbScanResult(
+    val bssid: String,
+    val frequency: Int,
+    val level: Int,
+    val ssid: String,
+    val capabilities: String
+)
+
 /**
  * Concrete AbsAdbConnectionManager supporting Android 11+ Wireless Debugging (TLS 1.3 STLS & SPAKE2 Pairing).
  */
@@ -454,6 +462,59 @@ object AdbConnectionManager {
                 Log.w(TAG, "Failed to trigger scan via ADB: ${e.message}")
             }
         }
+    }
+
+    /**
+     * تریگر همزمان اسکن سخت‌افزاری و دریافت لیست شبکه‌های وای‌فای از طریق ADB (بدون نیاز به Location)
+     */
+    suspend fun fetchScanResultsViaAdb(triggerScanFirst: Boolean = true): List<AdbScanResult> {
+        val manager = adbManager ?: return emptyList()
+        if (!manager.isConnected) return emptyList()
+
+        return withContext(Dispatchers.IO) {
+            try {
+                if (triggerScanFirst) {
+                    try {
+                        runShell(manager, "cmd wifi start-scan")
+                    } catch (_: Exception) {
+                    }
+                    kotlinx.coroutines.delay(500)
+                }
+                val raw = runShell(manager, "cmd wifi list-scan-results")
+                parseWifiScanResults(raw)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to fetch scan results via ADB: ${e.message}")
+                emptyList()
+            }
+        }
+    }
+
+    private val scanResultLineRegex = Regex(
+        """^\s*([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\s+(\d+)\s+(-?\d+)\s+(\d+(?:\.\d+)?)\s*(.*?)\s*((?:\[[^\]]*\])+)?\s*$"""
+    )
+
+    internal fun parseWifiScanResults(raw: String): List<AdbScanResult> {
+        if (raw.isBlank()) return emptyList()
+        val parsed = mutableListOf<AdbScanResult>()
+        for (line in raw.lineSequence()) {
+            val match = scanResultLineRegex.matchEntire(line) ?: continue
+            val bssid = match.groupValues[1].uppercase(Locale.ROOT)
+            val freq = match.groupValues[2].toIntOrNull() ?: continue
+            val rssi = match.groupValues[3].toIntOrNull() ?: continue
+            val rawSsid = match.groupValues[5].trim()
+            val ssid = if (rawSsid.isBlank() || rawSsid == "<unknown>") "[Hidden]" else rawSsid
+            val flags = match.groupValues[6].trim()
+            parsed.add(
+                AdbScanResult(
+                    bssid = bssid,
+                    frequency = freq,
+                    level = rssi,
+                    ssid = ssid,
+                    capabilities = flags
+                )
+            )
+        }
+        return parsed
     }
 
     /**

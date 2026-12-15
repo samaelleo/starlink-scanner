@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.starlinks.scanner.data.local.ScoringConfigManager
 import com.starlinks.scanner.data.model.WifiNetwork
+import com.starlinks.scanner.service.ScanForegroundService
 import com.starlinks.scanner.service.ShellStatusHelper
 import com.starlinks.scanner.service.ThrottlingStatus
 import com.starlinks.scanner.ui.components.SpatialGlassCard
@@ -64,6 +65,7 @@ fun ScanScreen(
     var showGuideDialog by remember { mutableStateOf(false) }
     var showAdbDialog by remember { mutableStateOf(false) }
     var throttlingStatus by remember { mutableStateOf(ShellStatusHelper.getScanThrottlingStatus(context)) }
+    val isUsingAdbScan by ScanForegroundService.isUsingAdbScan.collectAsState()
     val scoringConfig by ScoringConfigManager.config.collectAsState()
     val minScoreThreshold = scoringConfig.minScore
     val maxPossibleScore = scoringConfig.maxPossibleScore
@@ -98,13 +100,25 @@ fun ScanScreen(
         // 1. Spatial Header
         SpatialScreenHeader(
             title = "اسکنر استارلینک",
-            subtitle = if (isScanning) "در حال پایش زنده امواج بی‌سیم..." else "آماده برای اسکن محیط",
+            subtitle = when {
+                isScanning && isUsingAdbScan -> "در حال اسکن مستقیم از طریق ADB (بدون نیاز به Location)"
+                isScanning -> "در حال پایش زنده امواج بی‌سیم..."
+                else -> "آماده برای اسکن محیط"
+            },
             icon = Icons.Default.SatelliteAlt,
             accentColor = if (isScanning) StarlinkGreen else StarlinkCyan,
             trailing = {
                 SpatialPillBadge(
-                    text = if (isScanning) "LIVE" else "IDLE",
-                    color = if (isScanning) StarlinkGreen else StarlinkTextSecondary
+                    text = when {
+                        isScanning && isUsingAdbScan -> "ADB LIVE ⚡"
+                        isScanning -> "LIVE"
+                        else -> "IDLE"
+                    },
+                    color = when {
+                        isScanning && isUsingAdbScan -> StarlinkCyan
+                        isScanning -> StarlinkGreen
+                        else -> StarlinkTextSecondary
+                    }
                 )
             }
         )
