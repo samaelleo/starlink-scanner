@@ -29,6 +29,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.starlinks.scanner.service.AdbConnectionManager
 import com.starlinks.scanner.service.AdbConnectionState
+import com.starlinks.scanner.service.AdbPairingService
 import com.starlinks.scanner.service.ShellStatusHelper
 import com.starlinks.scanner.ui.components.SpatialDialogContainer
 import com.starlinks.scanner.ui.components.SpatialGlassCard
@@ -41,6 +42,8 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
 
     val connectionState by AdbConnectionManager.connectionState.collectAsState()
     val logs by AdbConnectionManager.logs.collectAsState()
+    val isPairingServiceRunning by AdbPairingService.isRunning.collectAsState()
+    val discoveredPairPort by AdbPairingService.discoveredPort.collectAsState()
 
     var activeTab by remember { mutableStateOf(0) } // 0 = Connect, 1 = Pair
     var hostInput by remember { mutableStateOf(AdbConnectionManager.lastHost) }
@@ -362,6 +365,35 @@ fun AdbConnectDialog(onDismiss: () -> Unit) {
                 }
             } else {
                 // PAIR TAB (Android 11+ SPAKE2)
+                // Shizuku-style Notification Direct Reply Pairing Button (Best for Redmi/Xiaomi/HyperOS)
+                SpatialPillButton(
+                    text = if (isPairingServiceRunning)
+                        "🔔 سرویس نوتیفیکیشن فعال است (توقف)"
+                    else
+                        "🔔 جفت‌سازی با نوتیفیکیشن (پیشنهادی Redmi)",
+                    icon = if (isPairingServiceRunning) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
+                    accentColor = if (isPairingServiceRunning) StarlinkAmber else StarlinkCyan,
+                    filled = true,
+                    contentColor = Color(0xFF04121A),
+                    onClick = {
+                        if (isPairingServiceRunning) {
+                            AdbPairingService.stop(context)
+                        } else {
+                            AdbPairingService.start(context)
+                            ShellStatusHelper.openDeveloperOptions(context)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (discoveredPairPort != null && pairPortInput.isBlank()) {
+                    LaunchedEffect(discoveredPairPort) {
+                        discoveredPairPort?.let { pairPortInput = it.toString() }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
